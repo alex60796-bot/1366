@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GPT 이미지 생성 · Line Art Studio</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#252c25;background:#f5f4f0;font:16px/1.55 system-ui,sans-serif}
+header{background:#fdfdf9;border-bottom:1px solid #ccd0c6}nav,main{max-width:1160px;margin:auto;padding:18px 24px}
+nav{display:flex;align-items:center;justify-content:space-between;gap:15px}nav b{font:bold italic 23px Georgia}
+a{color:#284d3b}main{padding-top:36px}h1{margin:0 0 22px;font-size:clamp(30px,4vw,48px);letter-spacing:-.065em}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,360px);gap:18px;align-items:start}
+section,form{border:1px solid #cdd0c6;border-radius:14px;background:white;overflow:hidden}form{padding:22px}
+h2{font-size:17px;margin:0;padding:15px 20px}.stage{min-height:350px;height:min(58vh,620px);display:grid;place-items:center;background:#eaece6;padding:18px;text-align:center;color:#5e685c}
+img{max-height:100%;max-width:100%;min-height:0;object-fit:contain}footer{padding:13px 18px;display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:14px}
+label{display:block;font-weight:650;margin-bottom:16px}input,textarea,button{width:100%;font:inherit;border-radius:8px;padding:10px 12px}
+input,textarea{display:block;margin-top:6px;border:1px solid #bdc6bc;color:inherit}textarea{min-height:104px;resize:vertical}
+small{display:block;font-size:13px;color:#566354;font-weight:400;margin-top:5px;overflow-wrap:anywhere}button{color:white;background:#284d3b;border:0;font-weight:bold;cursor:pointer}
+button:disabled{opacity:.55}a[download]{white-space:nowrap}[hidden]{display:none!important}
+@media(max-width:740px){.layout{display:flex;flex-direction:column}form{order:-1}form,section{width:100%}nav,main{padding:16px}.stage{min-height:220px;height:42vh}}
+</style>
+<header><nav><b>Line Art Studio</b><a href="./">← 선화 작업실</a></nav></header>
+<main><h1>GPT 이미지 생성</h1><div class="layout">
+<section><h2>생성 미리보기</h2><div class="stage"><span id="empty">생성한 이미지가 여기에 표시돼요.</span><img id="preview" alt="생성된 이미지" hidden></div>
+<footer><span id="status" role="status"></span><a id="save" download="gpt-image.png" hidden>PNG 다운로드</a></footer></section>
+<form id="form"><label>이미지 설명<textarea id="prompt" required placeholder="눈 내리는 밤, 민트색 풍선이 떠 있는 작은 빵집"></textarea></label>
+<label>API 주소<input id="endpoint" type="url" required value="https://api.openai.com/v1/images/generations" spellcheck="false"><small>OpenAI 이미지 생성 주소 또는 같은 요청 형식을 지원하는 본인의 HTTPS 서버 주소를 입력하세요.</small></label>
+<label id="keyRow">OpenAI API 키<input id="key" type="password" autocomplete="off" placeholder="sk-…" required><small>이 창에서만 사용하며 OpenAI로 직접 전송해요.</small></label>
+<small id="proxyHelp" hidden>사용자 서버가 API 키를 관리하고 이 사이트의 브라우저 요청(CORS)을 허용해야 해요.</small>
+<button id="submit">이미지 생성</button><small>생성 요청 시 연결한 API의 사용 요금이 발생할 수 있어요.</small></form>
+</div></main>
+<script>
+const byId = id => document.getElementById(id);
+const endpoint = byId('endpoint'), key = byId('key'), button = byId('submit');
+const official = 'https://api.openai.com/v1/images/generations';
+function syncEndpoint() {
+  const direct = endpoint.value.trim() === official;
+  byId('keyRow').hidden = !direct;
+  key.required = direct;
+  if (!direct) key.value = '';
+  byId('proxyHelp').hidden = direct;
+}
+endpoint.addEventListener('input', syncEndpoint);
+window.addEventListener('pageshow', syncEndpoint);
+let previousImage;
+byId('form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (button.disabled) return;
+  const address = new URL(endpoint.value);
+  const prompt = byId('prompt').value.trim();
+  const status = byId('status');
+  if (!prompt || address.protocol !== 'https:' || address.username || address.password) {
+    status.textContent = '이미지 설명과 유효한 HTTPS 주소를 입력해 주세요.';
+    return;
+  }
+  const headers = {'Content-Type':'application/json'};
+  if (endpoint.value.trim() === official) headers.Authorization = 'Bearer ' + key.value.trim();
+  button.disabled = true;
+  status.textContent = '이미지를 생성하고 있어요…';
+  try {
+    const response = await fetch(address, {method:'POST', headers, credentials:'omit', redirect:'error',
+      body:JSON.stringify({model:'gpt-image-1.5', prompt, size:'1024x1024', n:1, output_format:'png'})});
+    if (!response.ok) {
+      const messages = {400:'요청 형식이나 이미지 설명을 확인해 주세요.',401:'API 인증 정보를 확인해 주세요.',403:'프로젝트의 이미지 모델 접근 권한을 확인해 주세요.',429:'API 잔액이나 요청 한도를 확인해 주세요.'};
+      throw new Error('오류 ' + response.status + ' · ' + (messages[response.status] || '서버 설정과 API 주소를 확인해 주세요.'));
+    }
+    let blob;
+    if (response.headers.get('Content-Type')?.startsWith('image/png')) blob = await response.blob();
+    else {
+      const data = await response.json();
+      const encoded = data.data?.[0]?.b64_json;
+      if (!encoded) throw new Error('서버에서 PNG 이미지 또는 data[0].b64_json을 반환해야 해요.');
+      blob = new Blob([Uint8Array.from(atob(encoded), c => c.charCodeAt(0))], {type:'image/png'});
+    }
+    const url = URL.createObjectURL(blob);
+    const probe = new Image();
+    probe.src = url;
+    try { await probe.decode(); } catch { URL.revokeObjectURL(url); throw new Error('이미지를 읽을 수 없어요. 서버 응답을 확인해 주세요.'); }
+    const preview = byId('preview'), save = byId('save');
+    preview.src = url;
+    save.href = url;
+    preview.hidden = save.hidden = false;
+    byId('empty').hidden = true;
+    if (previousImage) URL.revokeObjectURL(previousImage);
+    previousImage = url;
+    status.textContent = '이미지를 생성했어요.';
+  } catch (error) {
+    status.textContent = error instanceof TypeError ? '연결할 수 없어요. API 주소와 서버의 CORS 설정을 확인해 주세요.' : error.message;
+  } finally { button.disabled = false; }
+});
+</script></html>
